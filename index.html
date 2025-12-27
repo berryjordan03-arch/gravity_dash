@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GRAVITY DASH - Viral Edition</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/3.60.0/phaser.min.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; font-family: sans-serif; }
+        canvas { display: block; margin: 0 auto; }
+    </style>
+</head>
+<body>
+
+<script>
+const config = {
+    type: Phaser.AUTO,
+    width: 400,
+    height: 700,
+    parent: 'game-container',
+    physics: {
+        default: 'arcade',
+        arcade: { gravity: { y: 0 }, debug: false }
+    },
+    scene: { preload, create, update }
+};
+
+const game = new Phaser.Game(config);
+
+let playerTop, playerBot;
+let obstacles;
+let score = 0;
+let highscore = localStorage.getItem('gravityDashHighscore') || 0;
+let isGameOver = false;
+let isStarted = false;
+let gameSpeed = -300;
+let spawnTimer;
+let scoreText, startText;
+let bgGraphics;
+
+function preload() {
+    // No external assets needed - we generate them below
+}
+
+function create() {
+    const { width, height } = this.sys.game.config;
+    
+    // Draw Procedural Background
+    bgGraphics = this.add.graphics();
+    drawBackground(bgGraphics, width, height);
+
+    // Create Procedural Textures
+    const pTex = this.make.graphics({x: 0, y: 0, add: false});
+    pTex.fillStyle(0x00ffff, 1);
+    pTex.fillCircle(15, 15, 15);
+    pTex.generateTexture('particle', 30, 30);
+
+    const obsTex = this.make.graphics({x: 0, y: 0, add: false});
+    obsTex.lineStyle(2, 0xff00ff, 1);
+    obsTex.strokeRect(0, 0, 40, 100);
+    obsTex.fillStyle(0xff00ff, 0.3);
+    obsTex.fillRect(0, 0, 40, 100);
+    obsTex.generateTexture('obstacle', 40, 100);
+
+    // Players
+    playerTop = this.physics.add.sprite(80, height / 4, 'particle');
+    playerBot = this.physics.add.sprite(80, (height / 4) * 3, 'particle');
+    
+    [playerTop, playerBot].forEach(p => {
+        p.setCircle(12);
+        p.setCollideWorldBounds(true);
+    });
+
+    // Groups
+    obstacles = this.physics.add.group();
+
+    // UI
+    scoreText = this.add.text(width/2, 50, '0', { fontSize: '64px', fontWeight: 'bold', fill: '#0ff' }).setOrigin(0.5).setAlpha(0.2);
+    startText = this.add.text(width/2, height/2, 'TAP TO FLIP\nBOTH CORES', { fontSize: '24px', fill: '#fff', align: 'center' }).setOrigin(0.5);
+
+    // Input
+    this.input.on('pointerdown', handleInput, this);
+
+    // Collisions
+    this.physics.add.overlap(playerTop, obstacles, gameOver, null, this);
+    this.physics.add.overlap(playerBot, obstacles, gameOver, null, this);
+}
+
+function handleInput() {
+    if (!isStarted) {
+        startInGame();
+        return;
+    }
+    if (isGameOver) {
+        this.scene.restart();
+        isGameOver = false;
+        score = 0;
+        gameSpeed = -300;
+        return;
+    }
+
+    // Flip Gravity Logic
+    playerTop.body.setGravityY(playerTop.body.gravity.y * -1);
+    playerBot.body.setGravityY(playerBot.body.gravity.y * -1);
+    
+    // Juice: Small squeeze effect
+    this.tweens.add({
+        targets: [playerTop, playerBot],
+        scaleX: 1.2, scaleY: 0.8,
+        duration: 50, yoyo: true
+    });
+}
+
+function startInGame() {
+    isStarted = true;
+    startText.setVisible(false);
+    playerTop.body.setGravityY(1500);
+    playerBot.body.setGravityY(-1500);
+    
+    // Spawn Timer
+    spawnTimer = game.scene.scenes[0].time.addEvent({
+        delay: 1500,
+        callback: spawnObstacles,
+        callbackScope: game.scene.scenes[0],
+        loop: true
+    });
+}
+
+function spawnObstacles() {
+    if (isGameOver) return;
+
+    const h = this.sys.game.config.height;
+    const x = 450;
+    
+    // Difficulty scaling
+    gameSpeed -= 5;
+    spawnTimer.delay = Math.max(800, spawnTimer.delay - 10);
+
+    // Random patterns
+    const gap = Phaser.Math.Between(150, 250);
+    const topHeight = Phaser.Math.Between(50, 300);
+
+    const obs1 = obstacles.create(x, topHeight, 'obstacle');
+    const obs2 = obstacles.create(x, h - (Phaser.Math.Between(50, 300)), 'obstacle');
+
+    obstacles.setVelocityX(gameSpeed);
+}
+
+function update() {
+    if (!isStarted || isGameOver) return;
+
+    obstacles.children.entries.forEach(obs => {
+        if (obs.x < -50) {
+            obs.destroy();
+            score++;
+            scoreText.setText(score);
+            // Juice: Flash score on increment
+            if(score % 10 === 0) flashUI();
+        }
+    });
+}
+
+function gameOver() {
+    if (isGameOver) return;
+    isGameOver = true;
+    this.physics.pause();
+    this.cameras.main.shake(200, 0.02);
+    
+    if (score > highscore) {
+        highscore = score;
+        localStorage.setItem('gravityDashHighscore', highscore);
+    }
+
+    this.add.text(200, 300, `GAME OVER\nBEST: ${highscore}`, { 
+        fontSize: '40px', fill: '#f0f', align: 'center', fontWeight: 'bold' 
+    }).setOrigin(0.5);
+    
+    this.add.text(200, 400, 'TAP TO RESTART', { fontSize: '20px', fill: '#fff' }).setOrigin(0.5);
+}
+
+function drawBackground(g, w, h) {
+    g.lineStyle(1, 0x111111);
+    for(let i=0; i<w; i+=40) {
+        g.moveTo(i, 0); g.lineTo(i, h);
+    }
+    for(let i=0; i<h; i+=40) {
+        g.moveTo(0, i); g.lineTo(w, i);
+    }
+    g.strokePath();
+}
+
+function flashUI() {
+    game.scene.scenes[0].cameras.main.flash(300, 0, 255, 255, 0.1);
+}
+</script>
+</body>
+</html>
